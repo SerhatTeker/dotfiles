@@ -4,7 +4,6 @@
 tap "cormacrelf/tap"            # dark-notify
 # Brew
 brew "age"
-brew "age-plugin-yubikey"       # https://github.com/str4d/age-plugin-yubikey
 brew "coreutils"
 brew "dark-notify"              # https://github.com/cormacrelf/dark-notify
 brew "fd"                       # https://github.com/sharkdp/fd
@@ -32,5 +31,4 @@ brew "wget"
 cask "ghostty"
 cask "opensuperwhisper"         # https://github.com/Starmel/OpenSuperWhisper
 # cask "google-chrome"
-# cask "yubico-authenticator"
 # cask "nikitabobko/tap/aerospace"  # https://github.com/nikitabobko/AeroSpace
