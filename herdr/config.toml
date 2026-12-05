@@ -116,3 +116,10 @@ tab_bar_right = [
     { type = "hostname" },
 ]
 tab_bar_right_separator = " · "
+
+# Claude rows: the session topic, in a grey readable on both themes.
+[ui.sidebar.agents.rows_by_agent]
+claude = [
+    ["state_icon", "machine", "workspace", "tab"],
+    [{ token = "$topic", fg = "#808590" }],
+]
