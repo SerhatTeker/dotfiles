@@ -34,7 +34,6 @@ dot_configs() {
         "bat"
         "ghostty"
         "gh"
-        "herdr"
         "fd"
         "httpie"
         "kube" # TODO: link after docker & k8s installed
@@ -64,6 +63,26 @@ git_configs() {
     force_remove "${DOTFILES}/git/ignore" "${target}/ignore"
 }
 
+# Link only herdr's config into a real dir, so another config can take over
+# and herdr's runtime state (socket, session.json, logs) stays out of the repo
+herdr_configs() {
+    local target="${XDG_CONFIG_HOME}/herdr"
+
+    # Drop the old whole-dir link before linking files inside it
+    [ -L "${target}" ] && unlink "${target}"
+    mkdir -p "${target}"
+
+    # Keep a config link that points elsewhere: another config took over
+    local source="${DOTFILES}/herdr/config.toml"
+    local link="${target}/config.toml"
+    if [ -L "${link}" ] && [ "$(readlink "${link}")" != "${source}" ]; then
+        info "Keeping ${link}, it links to $(readlink "${link}")"
+        return
+    fi
+
+    force_remove "${source}" "${link}"
+}
+
 # Link all bins
 bins() {
     local source="${DOTFILES}/bin"
@@ -81,6 +100,7 @@ home_others() {
 main() {
     dot_configs
     git_configs
+    herdr_configs
     bins
     home_others
 
