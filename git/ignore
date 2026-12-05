@@ -186,6 +186,7 @@ terraform.rc
 # Personal settings and instructions, never shared.
 # CLAUDE.md and AGENTS.md stay tracked, they belong to the repo.
 **/.claude/settings.local.json
+**/.claude/worktrees/
 CLAUDE.local.md
 AGENTS.local.md
 # }}}
