@@ -132,8 +132,6 @@ cv() {
     # Define and use shortcut alias
     if [ "$dir" = "dot" ]; then
         local dir=$DOTFILES
-    elif [ "$dir" = "bak" ]; then
-        local dir=$SYSTEM_BAK
     fi
 
     builtin cd "${dir}" && nvim -S

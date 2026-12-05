@@ -36,7 +36,6 @@ __create_home_dirs() {
         ".local/state"
         "apps"
         "dotfiles"
-        "system-bak"
         "Private"
     )
 
@@ -56,7 +55,6 @@ export XDG_LIB_HOME="${HOME}/.local/lib"
 export XDG_STATE_HOME="${HOME}/.local/state"
 # HOME others
 export DOTFILES="${HOME}/dotfiles"
-export SYSBAK="${HOME}/system-bak"
 export PRIVATE="${HOME}/Private"
 export APPS="${HOME}/apps"
 # ZSH
