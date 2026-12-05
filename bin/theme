@@ -195,10 +195,12 @@ apply_herdr() {
     hd="$(herdr_name "${dark_scheme}" dark)"
     # herdr's auto_switch follows the terminal's OS appearance, so (like Ghostty)
     # keep both per-mode names current; the mode flip itself needs no reload.
+    # Edit the file the link points at: the config may be a symlink (a private
+    # copy), and `sed -i` on a symlink replaces it with a regular file.
     sed -i '' \
         -e "s|^light_name = .*|light_name = \"${hl}\"|" \
         -e "s|^dark_name = .*|dark_name = \"${hd}\"|" \
-        "${HERDR_CONFIG}"
+        "$(readlink -f "${HERDR_CONFIG}")"
     # Reload live if a server is running (picks up a scheme-only change); no-op otherwise.
     herdr server reload-config >/dev/null 2>&1 || true
 }
