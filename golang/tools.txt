@@ -1,0 +1,2 @@
+github.com/simonw/showboat@latest
+github.com/simonw/rodney@latest

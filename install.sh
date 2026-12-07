@@ -35,6 +35,7 @@ main_scripts() {
         "tmux"
         "languages/python"
         "languages/rust"
+        "languages/golang"
         # TODO: Improve and test
         # "languages/node"
         "nvchad"
