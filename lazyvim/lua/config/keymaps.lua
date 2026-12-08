@@ -60,3 +60,6 @@ end
 map("n", "<leader>sx", grug_far_cword, { desc = "Search word under cursor (grug-far)" })
 map("n", "<leader>rr", grug_far_cword, { desc = "Search word under cursor (grug-far)" })
 -- }}}
+
+-- Send the selection (or the whole file) to an agent in herdr or tmux
+require("agentsend").setup({ keys = { send = "<leader>as", submit = "<leader>aS" } })
