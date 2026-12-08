@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# -*- coding: utf-8 -*-
+# vim: set ft=sh et ts=4 sw=4 sts=4:
+
+
+# INFO
+# --------------------------------------------------------------------------------------
+# Open a file in nvim in a new tab and move the user there.
+# Meant for agents: the user says "open this file" and the agent runs vo.
+#
+# herdr ($HERDR_ENV set): a new tab in the workspace, cwd the file's dir,
+#   label the file's name, focused.
+# tmux ($TMUX set): a new window in the session, in the file's dir,
+#   named after the file, switched to.
+#
+# The target is the caller's own workspace or session, or the named one.
+# A herdr workspace matches by its label without the number prefix
+# ("2 notes" matches "notes"), else by the folder name one of its panes
+# runs in ("myapp"). A tmux session matches by its name.
+# vo never creates a workspace or a session.
+#
+# -b, --background opens in the background, without moving the user's view
+# (herdr --no-focus; tmux new-window -d and no switch).
+# VO_NO_FOCUS=1, for tests only, does the same.
+#
+# Exit codes: 0 opened, 1 no such workspace or session, 2 usage error.
+#
+# USAGE
+# --------------------------------------------------------------------------------------
+# $ vo [-b|--background] <file>[:line] [workspace]
+# $ vo src/app.py:42
+# $ vo -b src/app.py:42
+# $ vo --background src/app.py:42
+# $ vo ~/todo.md notes
+# $ vo README.md myapp
+# $ vo -h
+
+
+set -euo pipefail
+
+NO_FOCUS="${VO_NO_FOCUS:-}"
+
+usage() {
+    cat <<'EOF'
+Usage: vo [-b|--background] <file>[:line] [workspace]
+
+Open <file> in nvim (at <line> when given) in a new herdr tab or tmux window,
+and move the user there.
+
+  -b, --background
+             Open in the background: do not move the user's view.
+  workspace  herdr: a workspace label without its number prefix, or the
+             folder name one of its panes runs in. tmux: a session name.
+             Default: the caller's own workspace or session.
+  -h         Show this help.
+
+Needs herdr ($HERDR_ENV) or tmux ($TMUX).
+
+VO_NO_FOCUS=1 (for tests only): open without moving the user's view.
+EOF
+}
+
+usage_error() {
+    [ -n "${1:-}" ] && echo "vo: $1" >&2
+    usage >&2
+    exit 2
+}
+
+no_match() {
+    echo "vo: no $1 matches '$2'." >&2
+    echo "vo: ask the user which $1 to open the file in; do not create one." >&2
+    exit 1
+}
+
+# parse_args <file>[:line]
+# Sets the caller's locals dir, name and line: dir is absolute.
+parse_args() {
+    local arg="$1"
+    local file="$arg"
+
+    # Split file:line, unless the whole argument is an existing file
+    line=""
+    if [ ! -e "$arg" ] && [[ "$arg" =~ ^(.+):([0-9]+)$ ]]; then
+        file="${BASH_REMATCH[1]}"
+        line="${BASH_REMATCH[2]}"
+    fi
+
+    # Make the path absolute
+    name="$(basename -- "$file")"
+    dir="$(cd -- "$(dirname -- "$file")" 2>/dev/null && pwd)" \
+        || usage_error "no such directory: $(dirname -- "$file")"
+}
+
+# open_herdr <no_focus> <target> <dir> <name> <nvim command...>
+open_herdr() {
+    local no_focus="$1" target="$2" dir="$3" name="$4"
+    shift 4
+    local ws="${HERDR_WORKSPACE_ID:-}"
+
+    if [ -n "$target" ]; then
+        # Label without its number prefix first, then a pane's cwd folder name
+        ws="$(herdr workspace list | jq -r --arg name "$target" '
+            .result.workspaces[]
+            | select((.label | sub("^[0-9]+ "; "")) == $name)
+            | .workspace_id' | head -n 1)"
+        if [ -z "$ws" ]; then
+            local id
+            for id in $(herdr workspace list | jq -r '.result.workspaces[].workspace_id'); do
+                if herdr pane list --workspace "$id" | jq -e --arg name "$target" '
+                    any(.result.panes[]; (.cwd | sub("/+$"; "") | split("/") | last) == $name)
+                ' >/dev/null; then
+                    ws="$id"
+                    break
+                fi
+            done
+        fi
+        [ -n "$ws" ] || no_match "herdr workspace" "$target"
+    fi
+    [ -n "$ws" ] || usage_error "HERDR_WORKSPACE_ID is not set; name a workspace"
+
+    local focus=--focus
+    [ "$no_focus" = 1 ] && focus=--no-focus
+
+    local pane
+    pane="$(herdr tab create --workspace "$ws" --cwd "$dir" --label "$name" "$focus" \
+        | jq -r '.result.root_pane.pane_id')"
+    [ -n "$pane" ] && [ "$pane" != "null" ] || { echo "vo: herdr tab create failed" >&2; exit 1; }
+
+    # pane run types the command into the pane's shell, so quote it as one line
+    herdr pane run "$pane" "$(printf '%q ' "$@")"
+}
+
+# open_tmux <no_focus> <target> <dir> <name> <nvim command...>
+open_tmux() {
+    local no_focus="$1" target="$2" dir="$3" name="$4"
+    shift 4
+    local session
+    if [ -n "$target" ]; then
+        tmux has-session -t "=$target" 2>/dev/null || no_match "tmux session" "$target"
+        session="$target"
+    else
+        session="$(tmux display-message -p '#{session_name}')"
+    fi
+
+    if [ "$no_focus" = 1 ]; then
+        tmux new-window -d -t "=$session:" -c "$dir" -n "$name" "$@"
+        return
+    fi
+
+    local win
+    win="$(tmux new-window -P -F '#{window_id}' -t "=$session:" -c "$dir" -n "$name" "$@")"
+    # new-window makes it the session's active window; also bring the client
+    # there when it sits in another session. A detached caller has no client.
+    tmux switch-client -t "$win" 2>/dev/null || true
+}
+
+main() {
+    local no_focus="$NO_FOCUS"
+    if [ "${1:-}" = -b ] || [ "${1:-}" = --background ]; then
+        no_focus=1
+        shift
+    fi
+
+    case "${1:-}" in
+        -h|--help) usage; exit 0 ;;
+        "") usage_error "no file given" ;;
+    esac
+
+    local target="${2:-}"
+    local dir name line
+    parse_args "$1"
+
+    local nvim_cmd=(nvim)
+    [ -n "$line" ] && nvim_cmd+=("+$line")
+    nvim_cmd+=("$dir/$name")
+
+    if [ -n "${HERDR_ENV:-}" ]; then
+        open_herdr "$no_focus" "$target" "$dir" "$name" "${nvim_cmd[@]}"
+    elif [ -n "${TMUX:-}" ]; then
+        open_tmux "$no_focus" "$target" "$dir" "$name" "${nvim_cmd[@]}"
+    else
+        usage_error "needs herdr or tmux"
+    fi
+}
+
+main "$@"
