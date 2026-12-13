@@ -119,6 +119,7 @@ M = {
     "sindrets/diffview.nvim",
     event = "BufRead",
   },
+  { "SerhatTeker/mdview" },
   -- # Languages
   -- ## Golang
   -- {
