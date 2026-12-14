@@ -9,6 +9,10 @@
 --   <note>
 -- into the target's prompt. send() moves you to the target to review and
 -- submit; send({ submit = true }) presses Enter and keeps you in nvim.
+--
+-- The other way, agent to nvim, is vo (bin/vo): an agent opens a file in a new
+-- tab or window. The two are separate flows: agentsend is nvim -> agent,
+-- vo is agent -> nvim.
 
 local M = {}
 
