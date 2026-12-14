@@ -64,6 +64,7 @@ window instead.
   -b, --background
              Open in the background: do not move the user's view.
   --owner ID Who the window belongs to. Default: $VO_OWNER, else "default".
+             An agent passes its session id, so it closes only its own.
   --close    Close the owner's window for <file>, or its last one when no
              <file> is given. <file> matches a full path or a file name.
   --close-all
