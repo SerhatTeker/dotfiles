@@ -5,7 +5,7 @@
 
 # INFO
 # --------------------------------------------------------------------------------------
-# Open a file in nvim in a new tab and move the user there.
+# Open a file in nvim in a new tab and move the user there; close it later.
 # Meant for agents: the user says "open this file" and the agent runs vo.
 #
 # herdr ($HERDR_ENV set): a new tab in the workspace, cwd the file's dir,
@@ -19,36 +19,55 @@
 # runs in ("myapp"). A tmux session matches by its name.
 # vo never creates a workspace or a session.
 #
+# vo keeps each window it opens in a state file, with an owner (--owner, else
+# $VO_OWNER, else "default"); an agent passes its session id. Opening a file
+# the same owner already has open moves to that window instead of a new one.
+# --close and --close-all close only windows vo opened for that owner.
+# nvim runs with autoread, so a file rewritten on disk reloads on focus.
+#
 # -b, --background opens in the background, without moving the user's view
 # (herdr --no-focus; tmux new-window -d and no switch).
 # VO_NO_FOCUS=1, for tests only, does the same.
 #
-# Exit codes: 0 opened, 1 no such workspace or session, 2 usage error.
+# Exit codes: 0 done, 1 no such workspace, session or window, 2 usage error.
 #
 # USAGE
 # --------------------------------------------------------------------------------------
-# $ vo [-b|--background] <file>[:line] [workspace]
+# $ vo [-b|--background] [--owner ID] <file>[:line] [workspace]
+# $ vo --close [--owner ID] [file]
+# $ vo --close-all [--owner ID]
 # $ vo src/app.py:42
 # $ vo -b src/app.py:42
-# $ vo --background src/app.py:42
+# $ vo --owner 4540f332 /tmp/note.txt
+# $ vo --close --owner 4540f332             # the last one it opened
+# $ vo --close --owner 4540f332 note.txt
+# $ vo --close-all --owner 4540f332
 # $ vo ~/todo.md notes
-# $ vo README.md myapp
 # $ vo -h
 
 
 set -euo pipefail
 
 NO_FOCUS="${VO_NO_FOCUS:-}"
+STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/vo/windows"
 
 usage() {
     cat <<'EOF'
-Usage: vo [-b|--background] <file>[:line] [workspace]
+Usage: vo [-b|--background] [--owner ID] <file>[:line] [workspace]
+       vo --close [--owner ID] [file]
+       vo --close-all [--owner ID]
 
 Open <file> in nvim (at <line> when given) in a new herdr tab or tmux window,
-and move the user there.
+and move the user there. If the owner already has <file> open, move to that
+window instead.
 
   -b, --background
              Open in the background: do not move the user's view.
+  --owner ID Who the window belongs to. Default: $VO_OWNER, else "default".
+  --close    Close the owner's window for <file>, or its last one when no
+             <file> is given. <file> matches a full path or a file name.
+  --close-all
+             Close every window vo opened for the owner.
   workspace  herdr: a workspace label without its number prefix, or the
              folder name one of its panes runs in. tmux: a session name.
              Default: the caller's own workspace or session.
@@ -91,7 +110,81 @@ parse_args() {
         || usage_error "no such directory: $(dirname -- "$file")"
 }
 
+# State file: one line per window, tab-separated: owner, kind (tmux|herdr),
+# window or tab id, the file's absolute path. Oldest first.
+
+state_add() {
+    mkdir -p "$(dirname -- "$STATE_FILE")"
+    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >>"$STATE_FILE"
+}
+
+# state_drop <kind> <id>: remove that window's line.
+state_drop() {
+    [ -f "$STATE_FILE" ] || return 0
+    local tmp
+    tmp="$(mktemp "${STATE_FILE}.XXXXXX")"
+    awk -F'\t' -v k="$1" -v i="$2" '!($2 == k && $3 == i)' "$STATE_FILE" >"$tmp"
+    mv -f -- "$tmp" "$STATE_FILE"
+}
+
+# alive <kind> <id> <path>: the window still exists and still carries the
+# file's name (a window or tab id alone can come back after a restart).
+alive() {
+    local name
+    name="$(basename -- "$3")"
+    case "$1" in
+        tmux)
+            [ "$(tmux display-message -p -t "$2" '#{window_name}' 2>/dev/null)" = "$name" ]
+            ;;
+        herdr)
+            herdr tab get "$2" 2>/dev/null \
+                | jq -e --arg name "$name" '.result.tab.label == $name' >/dev/null
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# state_find <owner> [file]: print "kind<TAB>id<TAB>path" of the owner's live
+# windows, oldest first, that match <file> (a full path or a file name).
+# Only windows of the multiplexer vo runs in; drops lines whose window is gone.
+state_find() {
+    local owner="$1" want="${2:-}" here
+    here="$(kind_here)"
+    [ -f "$STATE_FILE" ] || return 0
+    local o kind id path
+    while IFS=$'\t' read -r o kind id path; do
+        [ "$o" = "$owner" ] && [ "$kind" = "$here" ] || continue
+        if ! alive "$kind" "$id" "$path"; then
+            state_drop "$kind" "$id"
+            continue
+        fi
+        if [ -n "$want" ] && [ "$path" != "$want" ] && [ "$(basename -- "$path")" != "$want" ]; then
+            continue
+        fi
+        printf '%s\t%s\t%s\n' "$kind" "$id" "$path"
+    done < <(cat -- "$STATE_FILE")
+}
+
+focus_window() {
+    case "$1" in
+        tmux)
+            tmux select-window -t "$2"
+            tmux switch-client -t "$2" 2>/dev/null || true
+            ;;
+        herdr) herdr tab focus "$2" >/dev/null ;;
+    esac
+}
+
+close_window() {
+    case "$1" in
+        tmux) tmux kill-window -t "$2" ;;
+        herdr) herdr tab close "$2" >/dev/null ;;
+    esac
+    state_drop "$1" "$2"
+}
+
 # open_herdr <no_focus> <target> <dir> <name> <nvim command...>
+# Prints the new tab's id.
 open_herdr() {
     local no_focus="$1" target="$2" dir="$3" name="$4"
     shift 4
@@ -121,16 +214,19 @@ open_herdr() {
     local focus=--focus
     [ "$no_focus" = 1 ] && focus=--no-focus
 
-    local pane
-    pane="$(herdr tab create --workspace "$ws" --cwd "$dir" --label "$name" "$focus" \
-        | jq -r '.result.root_pane.pane_id')"
+    local out pane tab
+    out="$(herdr tab create --workspace "$ws" --cwd "$dir" --label "$name" "$focus")"
+    pane="$(jq -r '.result.root_pane.pane_id' <<<"$out")"
+    tab="$(jq -r '.result.tab.tab_id' <<<"$out")"
     [ -n "$pane" ] && [ "$pane" != "null" ] || { echo "vo: herdr tab create failed" >&2; exit 1; }
 
     # pane run types the command into the pane's shell, so quote it as one line
-    herdr pane run "$pane" "$(printf '%q ' "$@")"
+    herdr pane run "$pane" "$(printf '%q ' "$@")" >/dev/null
+    echo "$tab"
 }
 
 # open_tmux <no_focus> <target> <dir> <name> <nvim command...>
+# Prints the new window's id.
 open_tmux() {
     local no_focus="$1" target="$2" dir="$3" name="$4"
     shift 4
@@ -142,45 +238,115 @@ open_tmux() {
         session="$(tmux display-message -p '#{session_name}')"
     fi
 
-    if [ "$no_focus" = 1 ]; then
-        tmux new-window -d -t "=$session:" -c "$dir" -n "$name" "$@"
-        return
-    fi
-
     local win
-    win="$(tmux new-window -P -F '#{window_id}' -t "=$session:" -c "$dir" -n "$name" "$@")"
-    # new-window makes it the session's active window; also bring the client
-    # there when it sits in another session. A detached caller has no client.
-    tmux switch-client -t "$win" 2>/dev/null || true
+    if [ "$no_focus" = 1 ]; then
+        win="$(tmux new-window -d -P -F '#{window_id}' -t "=$session:" -c "$dir" -n "$name" "$@")"
+    else
+        win="$(tmux new-window -P -F '#{window_id}' -t "=$session:" -c "$dir" -n "$name" "$@")"
+        # new-window makes it the session's active window; also bring the client
+        # there when it sits in another session. A detached caller has no client.
+        tmux switch-client -t "$win" 2>/dev/null || true
+    fi
+    echo "$win"
 }
 
-main() {
-    local no_focus="$NO_FOCUS"
-    if [ "${1:-}" = -b ] || [ "${1:-}" = --background ]; then
-        no_focus=1
-        shift
-    fi
-
-    case "${1:-}" in
-        -h|--help) usage; exit 0 ;;
-        "") usage_error "no file given" ;;
-    esac
-
-    local target="${2:-}"
-    local dir name line
-    parse_args "$1"
-
-    local nvim_cmd=(nvim)
-    [ -n "$line" ] && nvim_cmd+=("+$line")
-    nvim_cmd+=("$dir/$name")
-
+kind_here() {
     if [ -n "${HERDR_ENV:-}" ]; then
-        open_herdr "$no_focus" "$target" "$dir" "$name" "${nvim_cmd[@]}"
+        echo herdr
     elif [ -n "${TMUX:-}" ]; then
-        open_tmux "$no_focus" "$target" "$dir" "$name" "${nvim_cmd[@]}"
+        echo tmux
     else
         usage_error "needs herdr or tmux"
     fi
+}
+
+cmd_open() {
+    local no_focus="$1" owner="$2" arg="$3" target="${4:-}"
+    local dir name line kind
+    parse_args "$arg"
+    kind="$(kind_here)"
+
+    # Already open for this owner: move there instead of a second window
+    local found
+    found="$(state_find "$owner" "$dir/$name" | tail -n 1)"
+    if [ -n "$found" ]; then
+        [ "$no_focus" = 1 ] || focus_window "$(cut -f1 <<<"$found")" "$(cut -f2 <<<"$found")"
+        return
+    fi
+
+    # autoread plus a checktime on focus: a file rewritten on disk shows up
+    local nvim_cmd=(nvim -c 'set autoread' -c 'autocmd FocusGained,BufEnter,CursorHold * silent! checktime')
+    [ -n "$line" ] && nvim_cmd+=("+$line")
+    nvim_cmd+=("$dir/$name")
+
+    local id
+    if [ "$kind" = herdr ]; then
+        id="$(open_herdr "$no_focus" "$target" "$dir" "$name" "${nvim_cmd[@]}")"
+    else
+        id="$(open_tmux "$no_focus" "$target" "$dir" "$name" "${nvim_cmd[@]}")"
+    fi
+    state_add "$owner" "$kind" "$id" "$dir/$name"
+}
+
+cmd_close() {
+    local owner="$1" want="${2:-}"
+    if [ -n "$want" ] && [ -e "$want" ]; then
+        want="$(cd -- "$(dirname -- "$want")" && pwd)/$(basename -- "$want")"
+    fi
+    local found
+    found="$(state_find "$owner" "$want" | tail -n 1)"
+    if [ -z "$found" ]; then
+        # shellcheck disable=SC2016  # the quotes are literal; $want expands
+        echo "vo: no open window of owner '$owner'${want:+ for '$want'}." >&2
+        exit 1
+    fi
+    close_window "$(cut -f1 <<<"$found")" "$(cut -f2 <<<"$found")"
+    cut -f3 <<<"$found"
+}
+
+cmd_close_all() {
+    local owner="$1" kind id path n=0
+    while IFS=$'\t' read -r kind id path; do
+        close_window "$kind" "$id"
+        echo "$path"
+        n=$((n + 1))
+    done < <(state_find "$owner")
+    [ "$n" -gt 0 ] || echo "vo: no open window of owner '$owner'." >&2
+}
+
+main() {
+    local no_focus="$NO_FOCUS" owner="${VO_OWNER:-default}" mode=open
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -b|--background) no_focus=1; shift ;;
+            --owner) [ -n "${2:-}" ] || usage_error "--owner needs an id"; owner="$2"; shift 2 ;;
+            --close) mode=close; shift ;;
+            --close-all) mode=close_all; shift ;;
+            -h|--help) usage; exit 0 ;;
+            --) shift; break ;;
+            -?*) usage_error "unknown option: $1" ;;
+            *) break ;;
+        esac
+    done
+    [[ "$owner" != *$'\t'* ]] || usage_error "--owner must not hold a tab"
+
+    case "$mode" in
+        open)
+            [ -n "${1:-}" ] || usage_error "no file given"
+            [ $# -le 2 ] || usage_error "too many arguments"
+            cmd_open "$no_focus" "$owner" "$@"
+            ;;
+        close)
+            [ $# -le 1 ] || usage_error "--close takes at most one file"
+            kind_here >/dev/null
+            cmd_close "$owner" "${1:-}"
+            ;;
+        close_all)
+            [ $# -eq 0 ] || usage_error "--close-all takes no file"
+            kind_here >/dev/null
+            cmd_close_all "$owner"
+            ;;
+    esac
 }
 
 main "$@"
