@@ -25,6 +25,14 @@
 # --close and --close-all close only windows vo opened for that owner.
 # nvim runs with autoread, so a file rewritten on disk reloads on focus.
 #
+# --diff <repo> [args...] opens nvim on a Diffview of <repo> instead of a file:
+# <repo> is any git dir, a worktree too; nvim runs in its top dir, and every
+# argument after <repo> goes to DiffviewOpen word for word (a range, options,
+# -- paths). No args: the working tree's changes. The window is labelled
+# after the repo's folder and the args, and kept under its owner like a file
+# window: the same repo and args again moves to it; --close <repo> closes the
+# owner's last diff window of that repo.
+#
 # The other way, nvim to agent, is agentsend (lazyvim/lua/agentsend.lua):
 # <leader>as sends the selection or file to an agent's prompt.
 # The two are separate flows: vo is agent -> nvim, agentsend is nvim -> agent.
@@ -33,12 +41,14 @@
 # (herdr --no-focus; tmux new-window -d and no switch).
 # VO_NO_FOCUS=1, for tests only, does the same.
 #
-# Exit codes: 0 done, 1 no such workspace, session or window, 2 usage error.
+# Exit codes: 0 done, 1 no such workspace, session or window, 2 usage error
+# (a <repo> that is not a git dir too).
 #
 # USAGE
 # --------------------------------------------------------------------------------------
 # $ vo [-b|--background] [--owner ID] <file>[:line] [workspace]
-# $ vo --close [--owner ID] [file]
+# $ vo [-b|--background] [--owner ID] --diff <repo> [range] [-- paths]
+# $ vo --close [--owner ID] [file|repo]
 # $ vo --close-all [--owner ID]
 # $ vo src/app.py:42
 # $ vo -b src/app.py:42
@@ -47,6 +57,12 @@
 # $ vo --close --owner 4540f332 note.txt
 # $ vo --close-all --owner 4540f332
 # $ vo ~/todo.md notes
+# $ vo --diff .                             # uncommitted changes
+# $ vo --diff ~/src/myapp a..b              # two commits
+# $ vo --diff ~/src/myapp main...HEAD       # what the branch adds to main
+# $ vo --diff ../myapp-wt a^!               # one commit, in a worktree
+# $ vo --diff . a..b -- path/to/file
+# $ vo --close --owner 4540f332 ~/src/myapp
 # $ vo -h
 
 
@@ -58,7 +74,8 @@ STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/vo/windows"
 usage() {
     cat <<'EOF'
 Usage: vo [-b|--background] [--owner ID] <file>[:line] [workspace]
-       vo --close [--owner ID] [file]
+       vo [-b|--background] [--owner ID] --diff <repo> [range] [-- paths]
+       vo --close [--owner ID] [file|repo]
        vo --close-all [--owner ID]
 
 Open <file> in nvim (at <line> when given) in a new herdr tab or tmux window,
@@ -69,8 +86,20 @@ window instead.
              Open in the background: do not move the user's view.
   --owner ID Who the window belongs to. Default: $VO_OWNER, else "default".
              An agent passes its session id, so it closes only its own.
-  --close    Close the owner's window for <file>, or its last one when no
-             <file> is given. <file> matches a full path or a file name.
+  --diff <repo> [args...]
+             Open nvim on a Diffview of <repo> instead of a file. <repo> is
+             any git dir, a worktree too. Every argument after <repo> goes to
+             DiffviewOpen word for word; none shows the uncommitted changes.
+             The same owner, repo and args again moves to the open window.
+             Examples:
+               vo --diff .                          uncommitted changes
+               vo --diff ~/src/myapp a..b           commit a to commit b
+               vo --diff ~/src/myapp main...HEAD    what the branch adds
+               vo --diff ../myapp-wt a^!            one commit
+               vo --diff . a..b -- path/to/file     only that file
+  --close    Close the owner's window for <file>, or its last diff window of
+             <repo>, or its last window when neither is given. <file>
+             matches a full path or a file name.
   --close-all
              Close every window vo opened for the owner.
   workspace  herdr: a workspace label without its number prefix, or the
@@ -97,7 +126,8 @@ no_match() {
 }
 
 # parse_args <file>[:line]
-# Sets the caller's locals dir, name and line: dir is absolute.
+# Sets the caller's locals dir, name and line: dir is absolute, symlinks
+# resolved, so open and --close agree whatever path the caller came by.
 parse_args() {
     local arg="$1"
     local file="$arg"
@@ -111,16 +141,24 @@ parse_args() {
 
     # Make the path absolute
     name="$(basename -- "$file")"
-    dir="$(cd -- "$(dirname -- "$file")" 2>/dev/null && pwd)" \
+    dir="$(cd -- "$(dirname -- "$file")" 2>/dev/null && pwd -P)" \
         || usage_error "no such directory: $(dirname -- "$file")"
 }
 
 # State file: one line per window, tab-separated: owner, kind (tmux|herdr),
-# window or tab id, the file's absolute path. Oldest first.
+# window or tab id, key, and a label for a diff window. Oldest first.
+# The key of a file window is the file's absolute path; of a diff window it is
+# "diff:" and the repo's top dir and args, each shell-quoted and space-separated,
+# so it never equals a path and a repo's keys share one prefix.
 
+# state_add <owner> <kind> <id> <key> [label]
 state_add() {
     mkdir -p "$(dirname -- "$STATE_FILE")"
-    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >>"$STATE_FILE"
+    if [ -n "${5:-}" ]; then
+        printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" >>"$STATE_FILE"
+    else
+        printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >>"$STATE_FILE"
+    fi
 }
 
 # state_drop <kind> <id>: remove that window's line.
@@ -132,11 +170,10 @@ state_drop() {
     mv -f -- "$tmp" "$STATE_FILE"
 }
 
-# alive <kind> <id> <path>: the window still exists and still carries the
-# file's name (a window or tab id alone can come back after a restart).
+# alive <kind> <id> <name>: the window still exists and still carries its
+# name (a window or tab id alone can come back after a restart).
 alive() {
-    local name
-    name="$(basename -- "$3")"
+    local name="$3"
     case "$1" in
         tmux)
             [ "$(tmux display-message -p -t "$2" '#{window_name}' 2>/dev/null)" = "$name" ]
@@ -149,24 +186,35 @@ alive() {
     esac
 }
 
-# state_find <owner> [file]: print "kind<TAB>id<TAB>path" of the owner's live
-# windows, oldest first, that match <file> (a full path or a file name).
+# key_matches <key> <want> <exact>: <want> is empty (any window), the key
+# itself, a file name (file windows only), or with <exact> unset a repo's
+# "diff:<dir>" prefix, which matches all of that repo's diff windows.
+key_matches() {
+    local key="$1" want="$2" exact="$3"
+    [ -z "$want" ] || [ "$key" = "$want" ] && return 0
+    [ -z "$exact" ] || return 1
+    case "$key" in
+        diff:*) [[ "$want" == diff:* && "$key" == "$want "* ]] ;;
+        *) [ "$(basename -- "$key")" = "$want" ] ;;
+    esac
+}
+
+# state_find <owner> [want] [exact]: print "kind<TAB>id<TAB>key" of the owner's
+# live windows, oldest first, whose key matches <want> (see key_matches).
 # Only windows of the multiplexer vo runs in; drops lines whose window is gone.
 state_find() {
-    local owner="$1" want="${2:-}" here
+    local owner="$1" want="${2:-}" exact="${3:-}" here
     here="$(kind_here)"
     [ -f "$STATE_FILE" ] || return 0
-    local o kind id path
-    while IFS=$'\t' read -r o kind id path; do
+    local o kind id key label
+    while IFS=$'\t' read -r o kind id key label; do
         [ "$o" = "$owner" ] && [ "$kind" = "$here" ] || continue
-        if ! alive "$kind" "$id" "$path"; then
+        if ! alive "$kind" "$id" "${label:-$(basename -- "$key")}"; then
             state_drop "$kind" "$id"
             continue
         fi
-        if [ -n "$want" ] && [ "$path" != "$want" ] && [ "$(basename -- "$path")" != "$want" ]; then
-            continue
-        fi
-        printf '%s\t%s\t%s\n' "$kind" "$id" "$path"
+        key_matches "$key" "$want" "$exact" || continue
+        printf '%s\t%s\t%s\n' "$kind" "$id" "$key"
     done < <(cat -- "$STATE_FILE")
 }
 
@@ -293,13 +341,95 @@ cmd_open() {
     state_add "$owner" "$kind" "$id" "$dir/$name"
 }
 
-cmd_close() {
-    local owner="$1" want="${2:-}"
-    if [ -n "$want" ] && [ -e "$want" ]; then
-        want="$(cd -- "$(dirname -- "$want")" && pwd)/$(basename -- "$want")"
+# repo_top <repo>: print the top dir of the git work tree <repo> is in.
+repo_top() {
+    git -C "$1" rev-parse --show-toplevel 2>/dev/null
+}
+
+# diff_key <top> [args...]: the state key of a diff window (see the state file).
+diff_key() {
+    local key q
+    printf -v q '%q' "$1"
+    key="diff:$q"
+    shift
+    for q in "$@"; do
+        printf -v q '%q' "$q"
+        key+=" $q"
+    done
+    printf '%s' "$key"
+}
+
+# lua_str <string>: the string as a Lua string literal, every byte that is not
+# plainly safe written as a \ddd escape, so nvim's command line passes it as is.
+lua_str() {
+    local LC_ALL=C
+    local s="$1" out="" c n i
+    for ((i = 0; i < ${#s}; i++)); do
+        c="${s:i:1}"
+        case "$c" in
+            [A-Za-z0-9._/^~:@,+=-]) out+="$c" ;;
+            *)
+                printf -v n '%d' "'$c"
+                printf -v c '\\%03d' $(((n + 256) % 256))
+                out+="$c"
+                ;;
+        esac
+    done
+    printf '"%s"' "$out"
+}
+
+cmd_diff() {
+    local no_focus="$1" owner="$2" repo="$3"
+    shift 3
+    local top kind
+    top="$(repo_top "$repo")" || {
+        echo "vo: not a git dir: $repo" >&2
+        exit 2
+    }
+    kind="$(kind_here)"
+
+    # Already open for this owner, repo and args: move there
+    local key found
+    key="$(diff_key "$top" "$@")"
+    found="$(state_find "$owner" "$key" exact | tail -n 1)"
+    if [ -n "$found" ]; then
+        [ "$no_focus" = 1 ] || focus_window "$(cut -f1 <<<"$found")" "$(cut -f2 <<<"$found")"
+        return
     fi
-    local found
-    found="$(state_find "$owner" "$want" | tail -n 1)"
+
+    # The args reach Diffview as a Lua list, so nothing re-splits or expands them
+    local list="" arg
+    for arg in "$@"; do
+        list+="$(lua_str "$arg"),"
+    done
+    local nvim_cmd=(nvim -c "lua require('diffview').open({$list})")
+
+    # Label: the repo's folder name and the args, on one line without tabs
+    local label
+    label="$(basename -- "$top")${*:+ $*}"
+    label="${label//[$'\t\n']/ }"
+
+    local id
+    if [ "$kind" = herdr ]; then
+        id="$(open_herdr "$no_focus" "" "$top" "$label" "${nvim_cmd[@]}")"
+    else
+        id="$(open_tmux "$no_focus" "" "$top" "$label" "${nvim_cmd[@]}")"
+    fi
+    state_add "$owner" "$kind" "$id" "$key" "$label"
+}
+
+cmd_close() {
+    local owner="$1" want="${2:-}" found="" top
+    # A git dir: the owner's last diff window of that repo, if it has one
+    if [ -n "$want" ] && [ -d "$want" ] && top="$(repo_top "$want")"; then
+        found="$(state_find "$owner" "$(diff_key "$top")" | tail -n 1)"
+    fi
+    if [ -z "$found" ]; then
+        if [ -n "$want" ] && [ -e "$want" ]; then
+            want="$(cd -- "$(dirname -- "$want")" && pwd -P)/$(basename -- "$want")"
+        fi
+        found="$(state_find "$owner" "$want" | tail -n 1)"
+    fi
     if [ -z "$found" ]; then
         # shellcheck disable=SC2016  # the quotes are literal; $want expands
         echo "vo: no open window of owner '$owner'${want:+ for '$want'}." >&2
@@ -325,8 +455,12 @@ main() {
         case "$1" in
             -b|--background) no_focus=1; shift ;;
             --owner) [ -n "${2:-}" ] || usage_error "--owner needs an id"; owner="$2"; shift 2 ;;
-            --close) mode=close; shift ;;
-            --close-all) mode=close_all; shift ;;
+            --close|--close-all|--diff)
+                [ "$mode" = open ] || usage_error "--diff, --close and --close-all do not mix"
+                mode="${1#--}"
+                mode="${mode//-/_}"
+                shift
+                ;;
             -h|--help) usage; exit 0 ;;
             --) shift; break ;;
             -?*) usage_error "unknown option: $1" ;;
@@ -341,8 +475,12 @@ main() {
             [ $# -le 2 ] || usage_error "too many arguments"
             cmd_open "$no_focus" "$owner" "$@"
             ;;
+        diff)
+            [ -n "${1:-}" ] || usage_error "--diff needs a repo"
+            cmd_diff "$no_focus" "$owner" "$@"
+            ;;
         close)
-            [ $# -le 1 ] || usage_error "--close takes at most one file"
+            [ $# -le 1 ] || usage_error "--close takes at most one file or repo"
             kind_here >/dev/null
             cmd_close "$owner" "${1:-}"
             ;;
