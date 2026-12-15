@@ -56,12 +56,14 @@ cursor-color = #ffc600
 #
 # Font
 # ----------------------------------------------------------------------------
+# First found wins, the rest are fallbacks (Berkeley Mono is a licensed font).
+font-family = "Berkeley Mono"
 font-family = "JetBrainsMono Nerd Font Mono"
 # font-family = "JetBrains Mono"
-# font-family = "Berkeley Mono"
 # font-family = "BerkeleyMono Nerd Font Mono"
 #
-font-size = 13
+font-size = 14
+font-thicken = false
 #
 font-feature = -calt, -liga, -dlig
 #
