@@ -1,0 +1,73 @@
+.document-wrapper .comment-block:not(.panel-comment-block),
+.document-wrapper .comment-form-wrapper {
+  box-sizing: border-box;
+  width: min(720px, 100% - 88px);
+  margin: 14px 0 26px 88px;
+  padding: 0;
+}
+.document-wrapper td .comment-block:not(.panel-comment-block),
+.document-wrapper td .comment-form-wrapper {
+  width: min(720px, 100% - 32px);
+  margin-left: 32px;
+}
+/* Padding, not margin: crit measures the thread's height without margins. */
+.comment-block.pierre-annotation:not(.pierre-file-level),
+.comment-form-wrapper.pierre-annotation:not(.pierre-file-level) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 760px;
+  margin: 0;
+  padding: 12px min(16px, 3%) 18px min(24px, 5%);
+}
+
+.outdated-diff-comments > .comment-block + .comment-block { padding-top: 12px; }
+
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card {
+  --agent-hue: var(--crit-palette-blue, #8fbffd);
+  --agent-bg: color-mix(in srgb, var(--agent-hue) 18%, var(--crit-editor-bg));
+  --you-bg: color-mix(in srgb, var(--crit-editor-fg) 6%, var(--crit-editor-bg));
+  margin: 0;
+  background: var(--you-bg);
+  border: 1px solid color-mix(in srgb, var(--crit-editor-fg) 32%, var(--crit-editor-bg));
+  border-radius: 10px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.28);
+}
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card .comment-header {
+  background: none;
+  border-bottom: 0;
+  padding: 10px 16px 0;
+}
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card :is(.comment-header, .comment-header-left) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card .comment-actions { margin-left: auto; }
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card :is(.comment-line-ref, .comment-time) { white-space: nowrap; }
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card.collapsed .comment-header { padding-bottom: 10px; }
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card .comment-body { padding: 6px 16px 14px; }
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card .comment-reply {
+  padding: 10px 16px 14px;
+  background: var(--you-bg);
+}
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card .reply-form:not(.expanded) {
+  padding: 10px 16px 12px;
+  background: var(--crit-editor-bg);
+}
+
+/* author-color-5 is "You", the author in config.json. The rest are agents. */
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card:not(:has(> .comment-header .author-color-5)) > .comment-header,
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card:not(:has(> .comment-header .author-color-5)) > .comment-body,
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card .comment-reply:not(:has(.reply-meta .author-color-5)) {
+  background: var(--agent-bg);
+  box-shadow: inset 5px 0 0 var(--agent-hue);
+}
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card .comment-author-badge:not(.author-color-5) {
+  background: var(--agent-hue);
+  border-color: var(--agent-hue);
+  color: var(--crit-editor-bg);
+}
+:is(.document-wrapper, .pierre-annotation, .outdated-diff-comments) .comment-card .author-color-5 {
+  background: color-mix(in srgb, var(--crit-palette-yellow, #eab350) 15%, transparent);
+  border-color: color-mix(in srgb, var(--crit-palette-yellow, #eab350) 35%, transparent);
+  color: var(--crit-palette-yellow, #eab350);
+}

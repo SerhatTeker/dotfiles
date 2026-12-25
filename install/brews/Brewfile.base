@@ -5,6 +5,7 @@ tap "cormacrelf/tap"            # dark-notify
 # Brew
 brew "age"
 brew "coreutils"
+brew "crit"                     # https://github.com/tomasz-tomczyk/crit
 brew "dark-notify"              # https://github.com/cormacrelf/dark-notify
 brew "fd"                       # https://github.com/sharkdp/fd
 brew "fzf"

@@ -1,0 +1,6 @@
+{
+  "share_targets": [],
+  "close_on_approve_after_ms": 2000,
+  "author": "You",
+  "open_cmd": "crit-open"
+}
