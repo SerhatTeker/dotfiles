@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -e
+# crit's "open_cmd": open $1 in the Chrome profile of the account $CRIT_BROWSER_ACCOUNT. Chrome only.
+# Not set or empty: open the default way.
+[ -n "$CRIT_BROWSER_ACCOUNT" ] || exec open "$1"
+profile=$(jq -er --arg a "$CRIT_BROWSER_ACCOUNT" 'first(.profile.info_cache | to_entries[] | select(.value.user_name == $a) | .key)' "$HOME/Library/Application Support/Google/Chrome/Local State")
+open -na "Google Chrome" --args --profile-directory="$profile" "$1"
