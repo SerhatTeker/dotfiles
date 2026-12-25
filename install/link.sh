@@ -32,6 +32,7 @@ dot_configs() {
     declare -a arr=(
         "aerospace"
         "bat"
+        "crit"
         "ghostty"
         "gh"
         "fd"
