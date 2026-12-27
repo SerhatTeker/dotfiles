@@ -29,6 +29,7 @@ brew "tmux"
 brew "tree"
 brew "wget"
 # Cask
+cask "antigravity-cli"          # agy, Google's terminal coding agent
 cask "ghostty"
 cask "opensuperwhisper"         # https://github.com/Starmel/OpenSuperWhisper
 # cask "google-chrome"
