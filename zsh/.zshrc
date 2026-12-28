@@ -290,11 +290,12 @@ setopt SHARE_HISTORY            # share command history data
 setopt HIST_IGNORE_SPACE        # do not record commands prefixed with a space
 
 # History
-# Don't append "not found command" to history
+# Don't write a "not found command" or broken syntax to the history file.
+# `zsh -n` only parses. Return 2 keeps the line in the current shell, so it can be fixed.
 # https://www.zsh.org/mla/users//2014/msg00715.html
-zshaddhistory() {  whence ${${(z)1}[1]} >/dev/null || return 2 }
-# or return 1
-# zshaddhistory() { whence ${${(z)1}[1]} >| /dev/null || return 1 }
+zshaddhistory() {
+  whence ${${(z)1}[1]} >/dev/null && zsh -fnc "$1" 2>/dev/null || return 2
+}
 
 # }}}2
 
