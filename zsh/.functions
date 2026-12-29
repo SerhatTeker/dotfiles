@@ -99,6 +99,13 @@ aw-reboot() {
     pkill -f aw
     nohup ~/apps/activitywatch/aw-qt >/dev/null 2>&1 &
 }
+
+# Keep the Mac awake in the background, screen may sleep
+# Usage: coffee [hours], default 4
+coffee() {
+    caffeinate -i -t $((${1:-4} * 3600)) &
+    disown # keep it running after the terminal closes
+}
 # }}}1
 
 # Dirs {{{1
